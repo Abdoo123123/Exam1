@@ -1,0 +1,1388 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظام إدارة الامتحانات - أدمن وطالب (باسم الطالب)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" integrity="sha512-..." crossorigin="anonymous" referrerpolicy="no-referrer" />
+    <style>
+        /* التعديل الجذري: نظام ألوان مبهج وجذاب */
+        body {
+            font-family: 'Cairo', sans-serif;
+            background: linear-gradient(135deg, #fceabb 0%, #f8b500 100%);
+            color: #333;
+            min-height: 100vh;
+        }
+
+        /* تصميم مميز للبطاقات */
+        .card {
+            background-color: #ffffff; 
+            border: 1px solid #ffcc66; 
+            box-shadow: 0 10px 30px rgba(255, 165, 0, 0.2); 
+            transition: transform 0.3s, box-shadow 0.3s;
+            border-radius: 12px;
+        }
+        .card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 15px 35px rgba(255, 165, 0, 0.3);
+        }
+
+        /* تصميم الأزرار الرئيسية */
+        .btn-primary {
+            background-color: #ff9900; 
+            color: white;
+            transition: background-color 0.3s, transform 0.1s;
+            border-radius: 8px;
+            font-weight: bold;
+        }
+        .btn-primary:hover {
+            background-color: #ffb84d; 
+            transform: translateY(-1px);
+        }
+        .btn-secondary {
+            background-color: #333;
+            color: white;
+            border-radius: 8px;
+        }
+        .btn-secondary:hover {
+            background-color: #555;
+        }
+
+        /* أنماط الجدول للنتائج */
+        .results-table th, .results-table td {
+            padding: 12px;
+            border-bottom: 1px solid #ffcc66;
+            vertical-align: middle;
+            text-align: center;
+        }
+        .results-table th {
+            background-color: #ffb84d; 
+            font-weight: bold;
+            color: white;
+        }
+        .results-table tr:nth-child(even) {
+            background-color: #fff9e6; 
+        }
+    </style>
+    <script type="module">
+        // استيراد وظائف Firebase
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection, query, addDoc, getDocs, updateDoc, deleteDoc, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ********************************************
+        // 1. تهيئة وربط Firebase
+        // ********************************************
+        setLogLevel('Error'); 
+        let db;
+        let auth;
+        let userId = '';
+        const appId = 'QuizApp-Custom-v1';
+        const PUBLIC_COLLECTION = (name) => `artifacts/${appId}/public/data/${name}`;
+
+        // 🔥 إعدادات مشروع Firebase الحقيقية الخاصة بك (تم تغيير المفتاح) 🔥
+        const firebaseConfig = {
+    apiKey: "AIzaSyBDREPAmVGqmA6PGTKV5IE5WlQNLIg5e7o",
+    authDomain: "mr-hesham.firebaseapp.com",
+    projectId: "mr-hesham",
+    storageBucket: "mr-hesham.firebasestorage.app",
+    messagingSenderId: "1094437969467",
+    appId: "1:1094437969467:web:d576991f61d8bc29e5061e",
+    measurementId: "G-YRL64PYR64"
+  };
+        
+        
+        // ** كلمة مرور الأدمن الافتراضية **
+        const ADMIN_PASSWORD = "admin123"; 
+
+        try {
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+        } catch (e) {
+            console.error("Failed to initialize Firebase:", e);
+        }
+
+        // ********************************************
+        // 2. إدارة حالة التطبيق (State Management)
+        // ********************************************
+        window.globalState = {
+            isAuthReady: false,
+            view: 'role-selection', 
+            userRole: null, 
+            studentInfo: null, 
+            currentExam: null, 
+            activeExams: [], // 🔥 قائمة الامتحانات النشطة
+            allExams: [], 
+            studentResult: null, 
+            allStudents: [], 
+            allResults: [], 
+            examStartTime: null, 
+            quizName: '', 
+            mcqQuestions: [], 
+            essayCount: 0, 
+            isSubmitting: false, 
+            examToEdit: null, // 🔥 لتخزين بيانات الامتحان المراد تعديله
+            
+            // 🔥 التعديل المطلوب: لتصفية النتائج حسب الكويز
+            selectedQuizForResults: 'all', // 'all' أو examId
+        };
+        
+        window.timerIntervalId = null; 
+
+        // ** دالة مساعدة: إظهار رسائل مؤقتة **
+        window.showMessage = (message, type = 'success') => {
+            const container = document.getElementById('message-container');
+            if (!container) return;
+            const bgColor = type === 'error' ? 'bg-red-600' : (type === 'warning' ? 'bg-yellow-600' : 'bg-green-600');
+            container.innerHTML = `
+                <div class="p-3 ${bgColor} text-white rounded-lg shadow-xl text-center">
+                    ${message}
+                </div>
+            `;
+            setTimeout(() => container.innerHTML = '', 4000);
+        };
+        
+        // ** نظام التأكيد المخصص **
+        window.confirmationPromise = null;
+        window.showConfirmationModal = (message) => {
+            document.getElementById('confirmation-message').textContent = message;
+            document.getElementById('confirmation-modal').classList.remove('hidden');
+            return new Promise(resolve => {
+                window.confirmationPromise = resolve;
+            });
+        };
+        window.confirmAction = (result) => {
+            if (window.confirmationPromise) {
+                window.confirmationPromise(result);
+                window.confirmationPromise = null;
+            }
+            document.getElementById('confirmation-modal').classList.add('hidden');
+        };
+
+        // ** دالة إيقاف المؤقت (مهمة لأمان الامتحان) **
+        window.stopTimer = () => {
+            if (window.timerIntervalId) {
+                clearInterval(window.timerIntervalId);
+                window.timerIntervalId = null;
+            }
+            window.globalState.examStartTime = null; 
+            sessionStorage.removeItem('examStartTime'); 
+            sessionStorage.removeItem('currentExamId'); 
+        };
+
+        // ** دالة تشغيل عداد الوقت **
+        window.startExamTimer = (durationMinutes, examId) => {
+            if (window.timerIntervalId) {
+                const currentExamId = sessionStorage.getItem('currentExamId');
+                if (currentExamId === examId) return; 
+                window.stopTimer(); 
+            }
+
+            const durationMs = durationMinutes * 60 * 1000;
+            const timerDisplay = document.getElementById('exam-timer');
+            if (!timerDisplay) {
+                 console.warn("Element 'exam-timer' not found in the DOM. Timer cannot start.");
+                 return;
+            } 
+
+            let startTime = sessionStorage.getItem('examStartTime');
+            if (!startTime) {
+                startTime = Date.now();
+                sessionStorage.setItem('examStartTime', startTime);
+                sessionStorage.setItem('currentExamId', examId); 
+                window.globalState.examStartTime = startTime;
+            } else {
+                 startTime = parseInt(startTime);
+                 window.globalState.examStartTime = startTime;
+            }
+            
+            const updateTimer = () => {
+                const currentTimerDisplay = document.getElementById('exam-timer');
+                if (!currentTimerDisplay || sessionStorage.getItem('currentExamId') !== examId) { 
+                    window.stopTimer();
+                    return;
+                }
+                
+                const timeElapsedMs = Date.now() - startTime;
+                const timeRemainingMs = durationMs - timeElapsedMs;
+                const remainingSeconds = Math.ceil(timeRemainingMs / 1000); 
+
+                if (timeRemainingMs <= 0) {
+                    window.stopTimer();
+                    if (window.globalState.view === 'student-take-exam') { 
+                         setTimeout(() => {
+                             window.submitExam(true); 
+                             window.showMessage('انتهى وقت الامتحان! تم تقديم إجاباتك تلقائياً.', 'error');
+                         }, 100);
+                    }
+                    currentTimerDisplay.textContent = '00:00';
+                    return;
+                }
+
+                const mins = Math.floor(remainingSeconds / 60);
+                const secs = remainingSeconds % 60;
+                
+                currentTimerDisplay.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+                
+                if (remainingSeconds <= 300) { 
+                    currentTimerDisplay.classList.remove('text-green-600');
+                    currentTimerDisplay.classList.add('text-red-600', 'font-extrabold', 'animate-pulse');
+                } else {
+                    currentTimerDisplay.classList.add('text-green-600');
+                    currentTimerDisplay.classList.remove('text-red-600', 'font-extrabold', 'animate-pulse');
+                }
+            };
+
+            updateTimer(); 
+            window.timerIntervalId = setInterval(updateTimer, 1000);
+        };
+
+        // ** دالة مساعدة لتنسيق الوقت المستغرق **
+        window.formatTimeSpent = (totalSeconds) => {
+             const minutes = Math.floor(totalSeconds / 60);
+             const seconds = totalSeconds % 60;
+             return `${minutes} دقيقة و ${seconds} ثانية`;
+        };
+
+        // ********************************************
+        // 3. مستمعي البيانات العالمية والمحلية 🔥
+        // ********************************************
+        
+        // ** مستمع الامتحانات (مطلوب للطالب والأدمن) **
+        window.setupGlobalListeners = () => {
+            if (!db) return console.error("Database not ready for listeners.");
+
+            onSnapshot(collection(db, PUBLIC_COLLECTION('exams')), (snapshot) => {
+                const allExams = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                
+                // تحديد الامتحانات النشطة: هي الامتحانات التي تحمل علامة isActive: true
+                window.globalState.activeExams = allExams.filter(e => e.isActive === true); 
+                
+                // تخزين كل الامتحانات (مرتبة حسب الأحدث)
+                window.globalState.allExams = allExams.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0)); 
+                
+                // إعادة الرسم فقط إذا كان المستخدم في شاشة تتطلب هذه البيانات
+                if (window.globalState.view === 'student-exam-list' || window.globalState.userRole === 'admin') {
+                     window.renderApp();
+                }
+            }, (error) => console.error("Error fetching exam:", error));
+        };
+        
+        // ** مستمعي الأدمن الإضافية (خاصة بالأدمن فقط) **
+        window.setupAdminListeners = () => {
+            // تشغيل المستمع العام أولاً
+            window.setupGlobalListeners();
+            
+            if (window.globalState.listenersInitialized) return; // منع التكرار
+
+            onSnapshot(collection(db, PUBLIC_COLLECTION('students')), (snapshot) => {
+                window.globalState.allStudents = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                window.renderApp();
+            }, (error) => console.error("Error fetching students:", error));
+
+            onSnapshot(collection(db, PUBLIC_COLLECTION('results')), (snapshot) => {
+                window.globalState.allResults = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a, b) => (b.submissionTime?.toMillis() || 0) - (a.submissionTime?.toMillis() || 0));
+                window.renderApp();
+            }, (error) => console.error("Error fetching results:", error));
+
+            window.globalState.listenersInitialized = true;
+        };
+
+
+        // ********************************************
+        // 4. المصادقة وتغيير الدور
+        // ********************************************
+
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                try {
+                    await signInAnonymously(auth);
+                } catch (error) {
+                    console.error("Firebase Auth Error:", error);
+                }
+            }
+            userId = auth.currentUser?.uid || crypto.randomUUID();
+            window.globalState.isAuthReady = true;
+            
+            // 🔥 التعديل الحاسم: تشغيل المستمع العام للامتحانات النشطة بمجرد جاهزية النظام
+            window.setupGlobalListeners();
+            
+            window.renderApp();
+        });
+
+        window.selectRole = (role) => {
+            window.globalState.userRole = role;
+            window.globalState.view = role === 'admin' ? 'admin-login' : 'student-login-by-name'; 
+            window.renderApp();
+        };
+
+        window.adminLogin = () => {
+            const password = document.getElementById('admin-password').value.trim();
+            if (password === ADMIN_PASSWORD) {
+                window.globalState.view = 'admin-dashboard';
+                // 🔥 تشغيل مستمعي الأدمن الإضافية
+                window.setupAdminListeners(); 
+                window.renderApp();
+            } else {
+                window.showMessage('كلمة المرور غير صحيحة للإدمن.', 'error');
+            }
+        };
+
+        // ** ⛔️ دالة تسجيل دخول الطالب المُعدَّلة (توجه لقائمة الامتحانات النشطة) ⛔️ **
+        window.studentLoginByName = async () => {
+            if (!db) return window.showMessage('النظام غير جاهز بعد.', 'error');
+            const name = document.getElementById('student-name').value.trim();
+
+            if (!name) {
+                return window.showMessage('الرجاء إدخال اسم الطالب.', 'error');
+            }
+            
+            // 🔥 خطوة جديدة: إظهار رسالة "جاري التحميل" قبل البحث في Firebase
+             document.getElementById('app-container').innerHTML = '<p class="text-center text-xl text-orange-600 mt-10">جاري تسجيل الدخول والبحث عن الامتحانات النشطة...</p>';
+
+
+            const studentsRef = collection(db, PUBLIC_COLLECTION('students'));
+            const q = query(studentsRef, where("name", "==", name));
+            const studentSnapshot = await getDocs(q);
+            let studentDoc;
+
+            if (studentSnapshot.empty) {
+                const newCode = (Date.now()).toString(36).toUpperCase(); 
+                const newPassword = Math.random().toString(36).slice(-8); 
+                const studentData = { name, code: newCode, password: newPassword, createdAt: serverTimestamp() };
+                try {
+                    const docRef = await addDoc(studentsRef, studentData);
+                    studentDoc = { id: docRef.id, ...studentData };
+                    window.showMessage(`✅ تم إنشاء حساب جديد للطالب ${name}.`, 'success');
+                } catch (e) {
+                     console.error("Error creating student:", e);
+                     return window.showMessage('فشل إنشاء حساب الطالب. (راجع سجلات Firebase)', 'error');
+                }
+            } else {
+                studentDoc = { id: studentSnapshot.docs[0].id, ...studentSnapshot.docs[0].data() };
+            }
+            
+            window.globalState.studentInfo = studentDoc;
+            
+            // 🔥 التعديل الحاسم: جلب قائمة الامتحانات النشطة يدوياً لضمان التزامن
+            try {
+                 const examsSnapshot = await getDocs(query(collection(db, PUBLIC_COLLECTION('exams')), where("isActive", "==", true)));
+                 window.globalState.activeExams = examsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+            } catch(error) {
+                 console.error("Error fetching active exams manually:", error);
+                 window.showMessage('فشل جلب قائمة الامتحانات النشطة. يرجى المحاولة لاحقاً.', 'error');
+            }
+            
+            // 🔥 التوجيه لـ 'student-exam-list' لعرض قائمة الامتحانات النشطة
+            window.globalState.view = 'student-exam-list';
+            window.renderApp();
+        };
+
+        // ** دالة اختيار الامتحان من القائمة والتحقق من النتيجة (تم التعديل) **
+        window.selectExamAndCheckResult = async (examId) => {
+            const exam = window.globalState.activeExams.find(e => e.id === examId);
+            if (!exam) return window.showMessage('عذراً، هذا الامتحان غير نشط حالياً.', 'error');
+            
+            window.globalState.currentExam = exam; // تعيين الكويز الذي تم اختياره
+            
+            // 1. التحقق من نتيجة سابقة لنفس الطالب ونفس examId
+            const resultsRef = collection(db, PUBLIC_COLLECTION('results'));
+            const q = query(resultsRef, 
+                            where("studentId", "==", window.globalState.studentInfo.id), 
+                            where("examId", "==", examId));
+            const resultSnapshot = await getDocs(q);
+
+            if (!resultSnapshot.empty) {
+                // 🔥 التعديل: إذا كان هناك نتيجة سابقة، اعرض النتيجة مباشرةً.
+                window.globalState.studentResult = { id: resultSnapshot.docs[0].id, ...resultSnapshot.docs[0].data() };
+                window.globalState.view = 'student-result'; // موجه لصفحة النتيجة
+                window.showMessage('لا يمكنك إعادة محاولة هذا الامتحان. هذه نتيجتك السابقة.', 'warning');
+            } else {
+                 // 🔥 التعديل: لا توجد نتيجة سابقة، يمكنه البدء.
+                 window.globalState.studentResult = null;
+                 window.globalState.view = 'student-exam'; // موجه لصفحة معلومات الامتحان (قبل البدء)
+            }
+            window.renderApp();
+        };
+
+
+        window.logout = () => {
+            window.stopTimer(); 
+            sessionStorage.clear(); 
+            window.globalState = {
+                ...window.globalState,
+                view: 'role-selection',
+                userRole: null,
+                studentInfo: null,
+                studentResult: null,
+                examStartTime: null, 
+                currentExam: null, 
+                activeExams: [], 
+                examToEdit: null,
+                // 🔥 إعادة تعيين حالة التصفية
+                selectedQuizForResults: 'all',
+            };
+            // إعادة تحميل الصفحة للأدمن لضمان إعادة تعيين المستمعات بشكل صحيح
+            if (window.globalState.userRole === 'admin') {
+                window.location.reload(); 
+            } else {
+                 window.renderApp();
+            }
+        };
+
+        // ********************************************
+        // 5. وظائف الأدمن (CRUD & Exams)
+        // ********************************************
+        
+        // ** 🔥 دالة لتحديث الكويز المختار للتصفية (التعديل المطلوب) 🔥 **
+        window.setSelectedQuizForResults = (examId) => {
+            window.globalState.selectedQuizForResults = examId;
+            window.renderApp();
+        };
+
+        // ** 🔥 دالة لحذف الامتحان (جديد) 🔥 **
+        window.deleteExam = async (examId, examName) => {
+             if (!db) return window.showMessage('النظام غير جاهز بعد.', 'error');
+            
+             const isConfirmed = await window.showConfirmationModal(`⚠️ هل أنت متأكد من حذف الكويز "${examName}"؟ سيتم حذفه نهائياً وحذف جميع نتائجه!`);
+             if (!isConfirmed) return;
+
+             try {
+                 // 1. حذف جميع نتائج هذا الامتحان
+                 const resultsSnapshot = await getDocs(query(collection(db, PUBLIC_COLLECTION('results')), where("examId", "==", examId)));
+                 const deleteResultsPromises = resultsSnapshot.docs.map(doc => deleteDoc(doc.ref));
+                 await Promise.all(deleteResultsPromises);
+                
+                 // 2. حذف الامتحان نفسه
+                 await deleteDoc(doc(db, PUBLIC_COLLECTION('exams'), examId));
+                
+                 window.stopTimer();
+                 window.showMessage(`❌ تم حذف الكويز "${examName}" وجميع نتائجه بنجاح.`, 'success');
+                 window.renderApp(); 
+             } catch (e) {
+                 console.error(`Error deleting exam ${examName}:`, e);
+                 window.showMessage('فشل حذف الكويز. (راجع سجلات Firebase)', 'error');
+             }
+        };
+
+        // ** 🔥 دالة لتعديل الامتحان (جديد) 🔥 **
+        window.editExam = (examId) => {
+             const exam = window.globalState.allExams.find(e => e.id === examId);
+             if (!exam) return window.showMessage('لم يتم العثور على بيانات الامتحان للتعديل.', 'error');
+            
+             // تخزين الامتحان في الحالة العالمية
+             window.globalState.examToEdit = exam; 
+             window.globalState.view = 'admin-create-quiz';
+             window.renderApp(); 
+             
+             // 🔥 ملء الحقول مباشرة بعد العرض الأولي
+             setTimeout(() => {
+                 document.getElementById('quiz-name').value = exam.name;
+                 document.getElementById('exam-duration').value = exam.durationMinutes;
+                 document.getElementById('mcq-count').value = exam.mcqQuestions.length;
+                 document.getElementById('essay-count').value = exam.essayQuestions.length;
+                 // توليد الحقول الآن لملئها بالبيانات المحفوظة
+                 window.generateExamFields(); 
+             }, 100); 
+        };
+        
+        // ** 🔥 دالة لتغيير حالة نشاط الامتحان (تفعيل/إلغاء تفعيل) 🔥 **
+        window.toggleExamActivity = async (examId, currentStatus, examName) => {
+            if (!db) return window.showMessage('النظام غير جاهز بعد.', 'error');
+            
+            const newStatus = !currentStatus;
+            const action = newStatus ? 'تفعيل' : 'إلغاء تفعيل';
+
+            const isConfirmed = await window.showConfirmationModal(`⚠️ هل أنت متأكد من ${action} الكويز: ${examName}؟`);
+            if (!isConfirmed) return;
+
+            try {
+                await updateDoc(doc(db, PUBLIC_COLLECTION('exams'), examId), {
+                    isActive: newStatus,
+                });
+                
+                if (!newStatus) {
+                    window.stopTimer(); 
+                }
+                
+                window.showMessage(`✅ تم ${action} الكويز "${examName}" بنجاح.`, 'success');
+            } catch (e) {
+                console.error(`Error toggling activity for exam ${examName}:`, e);
+                window.showMessage(`فشل ${action} الكويز.`, 'error');
+            }
+        };
+
+
+        // ** دالة حذف نتيجة امتحان (لإعادة السماح بالامتحان) **
+        window.deleteResult = async (resultId, studentName) => {
+            if (!db) return window.showMessage('النظام غير جاهز بعد.', 'error');
+            
+            const isConfirmed = await window.showConfirmationModal(`⚠️ هل أنت متأكد من حذف نتيجة الامتحان للطالب ${studentName}؟ سيؤدي هذا للسماح له بإعادة المحاولة.`);
+            if (!isConfirmed) return;
+
+            try {
+                await deleteDoc(doc(db, PUBLIC_COLLECTION('results'), resultId));
+                window.showMessage(`🔄 تم حذف نتيجة الطالب ${studentName} بنجاح. يمكنه الآن إعادة المحاولة.`, 'success');
+            } catch (e) {
+                console.error("Error deleting result:", e);
+                window.showMessage('فشل حذف النتيجة.', 'error');
+            }
+        };
+        
+        // ** دالة لتغيير واجهة الأدمن (لوحات فرعية) **
+        window.setAdminView = (newView) => {
+            window.globalState.view = newView;
+            // 🔥 إعادة تعيين حالة التصفية عند مغادرة صفحة النتائج
+            if (newView !== 'admin-view-results') {
+                window.globalState.selectedQuizForResults = 'all';
+            }
+            window.renderApp();
+        };
+
+        // ** دالة توليد حقول أسئلة الكويز (MCQ & Essay) **
+        window.generateExamFields = () => {
+             const quizName = document.getElementById('quiz-name').value.trim();
+             const mcqCountInput = document.getElementById('mcq-count');
+             const essayCountInput = document.getElementById('essay-count');
+             const durationInput = document.getElementById('exam-duration');
+             const mcqCount = parseInt(mcqCountInput.value);
+             const essayCount = parseInt(essayCountInput.value || 0);
+             const duration = parseInt(durationInput.value);
+            
+             const mcqContainer = document.getElementById('mcq-questions-container');
+             const essayContainer = document.getElementById('essay-questions-container');
+            
+             mcqContainer.innerHTML = '';
+             essayContainer.innerHTML = '';
+
+             if (!quizName) return window.showMessage('الرجاء إدخال اسم الكويز.', 'error');
+             if (isNaN(mcqCount) || mcqCount < 0 || mcqCount > 90000000000) {
+                 return window.showMessage('الرجاء إدخال عدد أسئلة اختيار من متعدد صحيح (0-20).', 'error');
+             }
+             if (isNaN(essayCount) || essayCount < 0 || essayCount > 10) {
+                 return window.showMessage('الرجاء إدخال عدد أسئلة مقالية صحيح (0-10).', 'error');
+             }
+             if (isNaN(duration) || duration <= 0) {
+                  return window.showMessage('الرجاء إدخال مدة امتحان صحيحة (بالدقائق).', 'error');
+             }
+
+             // 🔥 استخدام بيانات التعديل إذا كانت موجودة
+             const existingExam = window.globalState.examToEdit; 
+             const isEditing = !!existingExam;
+             const existingMCQs = isEditing ? existingExam.mcqQuestions : [];
+             const existingEssays = isEditing ? existingExam.essayQuestions : [];
+            
+             if (isEditing) {
+                  document.getElementById('quiz-name').value = existingExam.name;
+                  document.getElementById('exam-duration').value = existingExam.durationMinutes;
+                  document.getElementById('mcq-count').value = existingExam.mcqQuestions.length;
+                  document.getElementById('essay-count').value = existingExam.essayQuestions.length;
+             }
+
+             let mcqHtml = '';
+             for (let i = 0; i < mcqCount; i++) {
+                 const q = existingMCQs[i] || {};
+                 const options = q.options || {};
+
+                 // **تم تصحيح خطأ إدخال البيانات: الخيار B و C كانا يحملان نفس القيمة في الـ value="${options.B || ''}" **
+                 // تم التعديل إلى : الخيار B -> value="${options.B || ''}"، الخيار C -> value="${options.C || ''}"
+                 
+                 mcqHtml += `
+                     <div class="p-4 mb-4 bg-yellow-50 border-r-4 border-orange-400 rounded-lg shadow-md">
+                         <label class="block text-sm font-bold mb-2 text-orange-600">السؤال الاختياري رقم ${i + 1} (درجته 1):</label>
+                         <input type="text" id="mcq-q${i}-text" placeholder="نص السؤال" class="w-full p-2 mb-2 rounded focus:ring-orange-400 focus:border-orange-400" required value="${q.text || ''}" />
+                         <div class="grid grid-cols-2 gap-2 mb-2">
+                             <input type="text" id="mcq-q${i}-optA" placeholder="الخيار أ" class="p-2 rounded" required value="${options.A || ''}" />
+                             <input type="text" id="mcq-q${i}-optB" placeholder="الخيار ب" class="p-2 rounded" required value="${options.B || ''}" />
+                             <input type="text" id="mcq-q${i}-optC" placeholder="الخيار ج" class="p-2 rounded" required value="${options.C || ''}" />
+                             <input type="text" id="mcq-q${i}-optD" placeholder="الخيار د" class="p-2 rounded" required value="${options.D || ''}" />
+                         </div>
+                         <label class="block text-sm font-bold mb-2">الإجابة الصحيحة:</label>
+                         <select id="mcq-q${i}-correct" class="w-full p-2 rounded" required>
+                             <option value="">اختر الإجابة الصحيحة</option>
+                             <option value="A" ${q.correctAnswer === 'A' ? 'selected' : ''}>أ</option>
+                             <option value="B" ${q.correctAnswer === 'B' ? 'selected' : ''}>ب</option>
+                             <option value="C" ${q.correctAnswer === 'C' ? 'selected' : ''}>ج</option>
+                             <option value="D" ${q.correctAnswer === 'D' ? 'selected' : ''}>د</option>
+                         </select>
+                     </div>
+                 `;
+             }
+             mcqContainer.innerHTML = mcqHtml;
+
+             let essayHtml = '';
+             for (let i = 0; i < essayCount; i++) {
+                 const q = existingEssays[i] || {};
+
+                 essayHtml += `
+                     <div class="p-4 mb-4 bg-blue-50 border-r-4 border-blue-400 rounded-lg shadow-md">
+                         <label class="block text-sm font-bold mb-2 text-blue-600">السؤال المقالي رقم ${i + 1}:</label>
+                         <input type="text" id="essay-q${i}-text" placeholder="نص السؤال المقالي" class="w-full p-2 mb-2 rounded focus:ring-blue-400 focus:border-blue-400" required value="${q.text || ''}" />
+                         <label class="block text-sm font-bold mb-2">درجة السؤال:</label>
+                         <input type="number" id="essay-q${i}-score" placeholder="الدرجة" class="w-full p-2 rounded" min="1" required value="${q.score || ''}" />
+                     </div>
+                 `;
+             }
+             essayContainer.innerHTML = essayHtml;
+            
+             window.globalState.quizName = quizName;
+             window.globalState.mcqCount = mcqCount;
+             window.globalState.essayCount = essayCount;
+             window.globalState.duration = duration;
+             document.getElementById('exam-save-btn').classList.remove('hidden');
+        };
+
+        // ** 🔥 دالة حفظ ونشر الكويز 🔥 **
+        window.saveExam = async () => {
+            if (!db) return window.showMessage('النظام غير جاهز بعد.', 'error');
+            
+            const mcqCount = window.globalState.mcqCount;
+            const essayCount = window.globalState.essayCount;
+            const mcqQuestions = [];
+            let totalMCQScore = 0;
+            let totalEssayScore = 0;
+
+            for (let i = 0; i < mcqCount; i++) {
+                const text = document.getElementById(`mcq-q${i}-text`).value.trim();
+                const optA = document.getElementById(`mcq-q${i}-optA`).value.trim();
+                const optB = document.getElementById(`mcq-q${i}-optB`).value.trim();
+                const optC = document.getElementById(`mcq-q${i}-optC`).value.trim();
+                const optD = document.getElementById(`mcq-q${i}-optD`).value.trim();
+                const correct = document.getElementById(`mcq-q${i}-correct`).value.trim();
+                
+                if (!text || !optA || !optB || !optC || !optD || !correct) {
+                    return window.showMessage(`الرجاء ملء جميع حقول السؤال الاختياري رقم ${i + 1}.`, 'error');
+                }
+                
+                // **تم تصحيح خطأ في البيانات المخزنة: الخيار B و C كانا يحملان نفس القيمة (B) في الدالة الأصلية**
+                mcqQuestions.push({ text, options: { A: optA, B: optB, C: optC, D: optD }, correctAnswer: correct, score: 1 });
+                totalMCQScore += 1;
+            }
+
+            const essayQuestions = [];
+            for (let i = 0; i < essayCount; i++) {
+                const text = document.getElementById(`essay-q${i}-text`).value.trim();
+                const score = parseInt(document.getElementById(`essay-q${i}-score`).value);
+                
+                if (!text || isNaN(score) || score <= 0) {
+                    return window.showMessage(`الرجاء ملء حقل السؤال المقالي رقم ${i + 1} وتحديد درجة صحيحة.`, 'error');
+                }
+                
+                essayQuestions.push({ text, score });
+                totalEssayScore += score;
+            }
+            
+            const examData = {
+                name: window.globalState.quizName,
+                durationMinutes: window.globalState.duration,
+                mcqQuestions,
+                essayQuestions,
+                totalMCQScore,
+                totalEssayScore,
+                totalScore: totalMCQScore + totalEssayScore,
+                isActive: true, // سيتم تفعيل الكويز عند الحفظ أو التحديث
+                createdAt: serverTimestamp(),
+            };
+
+            try {
+                const examsRef = collection(db, PUBLIC_COLLECTION('exams'));
+                
+                const existingExam = window.globalState.examToEdit || window.globalState.allExams.find(e => e.name === examData.name); 
+
+                if (existingExam) {
+                    await updateDoc(doc(examsRef, existingExam.id), examData);
+                    window.showMessage('📝 تم تحديث وتفعيل الكويز بنجاح. (يرجى التحقق من لوحة التحكم)', 'success');
+                } else {
+                    await addDoc(examsRef, examData);
+                    window.showMessage('🎉 تم حفظ ونشر كويز جديد بنجاح! أصبح جاهزاً للطلاب.', 'success');
+                }
+                
+                // 🔥 التعديل الحاسم: إعادة تعيين حالة التعديل بعد الحفظ بنجاح لتمكين التعديل مرة أخرى
+                window.globalState.examToEdit = null; 
+                window.globalState.view = 'admin-dashboard';
+                window.renderApp();
+            } catch (e) {
+                console.error("Error saving exam:", e);
+                window.showMessage('فشل حفظ الكويز. (راجع سجلات Firebase)', 'error');
+            }
+        };
+
+        // ** دالة فتح نافذة تصحيح المقالي (لم تتغير) **
+        window.openGradeModal = (result) => {
+            const student = window.globalState.allStudents.find(s => s.id === result.studentId);
+            const exam = window.globalState.allExams.find(e => e.id === result.examId);
+
+            if (!exam) {
+                 return window.showMessage('لا يمكن التصحيح: بيانات الكويز الأصلية مفقودة أو تم حذفها.', 'error');
+            }
+
+            document.getElementById('grade-result-id').value = result.id;
+            document.getElementById('grade-student-name').textContent = result.studentName || (student ? student.name : 'طالب غير معروف'); 
+            document.getElementById('grade-mcq-score').textContent = `${result.mcqScore} / ${exam.totalMCQScore}`;
+            document.getElementById('grade-total-essay-score').textContent = exam.totalEssayScore;
+
+            const essayAnswersContainer = document.getElementById('essay-answers-container');
+            essayAnswersContainer.innerHTML = '';
+            
+            if (exam.essayQuestions && exam.essayQuestions.length > 0) {
+                 exam.essayQuestions.forEach((q, index) => {
+                    const studentAnswer = result.essayAnswers ? (result.essayAnswers[index] || 'لا توجد إجابة') : 'لا توجد إجابة';
+                    const currentGrade = result.essayScoreDetails ? (result.essayScoreDetails.find(d => d.questionIndex === index)?.score || 0) : 0;
+                    const maxScore = q.score;
+
+                    essayAnswersContainer.innerHTML += `
+                        <div class="p-3 mb-3 border-b border-blue-200">
+                            <p class="font-bold text-blue-700">السؤال رقم ${index + 1} (${q.score} درجات):</p>
+                            <p class="mb-2">${q.text}</p>
+                            <label class="block font-medium mb-1 text-gray-600">إجابة الطالب:</label>
+                            <textarea rows="4" class="w-full p-2 border rounded bg-white" readonly>${studentAnswer}</textarea>
+                            <label class="block font-medium mt-2 mb-1 text-green-700">درجة التصحيح (من ${maxScore}):</label>
+                            <input type="number" id="essay-grade-${index}" class="w-full p-2 border rounded text-lg font-bold" min="0" max="${maxScore}" value="${currentGrade}" required />
+                        </div>
+                    `;
+                });
+            } else {
+                 essayAnswersContainer.innerHTML = '<p class="text-center text-gray-500">لا يوجد أسئلة مقالية في هذا الكويز.</p>';
+            }
+
+            document.getElementById('grade-modal').classList.remove('hidden');
+        };
+
+        // ** دالة حفظ تصحيح المقالي (لم تتغير) **
+        window.saveEssayGrade = async () => {
+            if (!db) return window.showMessage('النظام غير جاهز بعد.', 'error');
+            const resultId = document.getElementById('grade-result-id').value;
+            const currentResult = window.globalState.allResults.find(r => r.id === resultId);
+            if (!currentResult) return window.showMessage('فشل إيجاد النتيجة المراد تحديثها.', 'error');
+            
+            const exam = window.globalState.allExams.find(e => e.id === currentResult.examId);
+            if (!exam) return window.showMessage('فشل إيجاد بيانات الامتحان الأصلية للتصحيح.', 'error');
+            
+            const essayQuestions = exam.essayQuestions || [];
+            let newEssayScore = 0;
+            const essayScoreDetails = [];
+
+            for (let i = 0; i < essayQuestions.length; i++) {
+                const maxScore = essayQuestions[i].score;
+                const gradeInput = document.getElementById(`essay-grade-${i}`);
+                const grade = parseInt(gradeInput.value || 0);
+
+                if (isNaN(grade) || grade < 0 || grade > maxScore) {
+                     return window.showMessage(`الرجاء إدخال درجة صحيحة للسؤال المقالي رقم ${i + 1} (من 0 إلى ${maxScore}).`, 'error');
+                }
+
+                newEssayScore += grade;
+                essayScoreDetails.push({ questionIndex: i, score: grade, maxScore: maxScore });
+            }
+            
+            const totalScore = currentResult.mcqScore + newEssayScore;
+
+            try {
+                await updateDoc(doc(db, PUBLIC_COLLECTION('results'), resultId), {
+                    essayScore: newEssayScore,
+                    essayScoreDetails: essayScoreDetails,
+                    totalScore: totalScore,
+                    isGraded: true,
+                    gradedAt: serverTimestamp(),
+                });
+
+                window.closeGradeModal();
+                window.showMessage(`📝 تم حفظ تصحيح المقالي بنجاح. النتيجة الكلية هي: ${totalScore}`, 'success');
+            } catch (e) {
+                console.error("Error saving essay grade:", e);
+                window.showMessage('فشل حفظ التصحيح.', 'error');
+            }
+        };
+
+        window.closeGradeModal = () => {
+            document.getElementById('grade-modal').classList.add('hidden');
+        };
+
+        // ********************************************
+        // 6. وظائف الطالب (Exam)
+        // ********************************************
+
+        // ** دالة بدء الامتحان **
+        window.startExam = (examId) => {
+            const exam = window.globalState.activeExams.find(e => e.id === examId);
+            if (!exam) return window.showMessage('عذراً، هذا الامتحان غير نشط حالياً.', 'error');
+            
+            window.globalState.currentExam = exam; // التأكد من تعيين الامتحان
+            
+            window.stopTimer(); 
+            window.globalState.examStartTime = Date.now(); 
+            sessionStorage.setItem('examStartTime', window.globalState.examStartTime);
+            sessionStorage.setItem('currentExamId', examId); 
+            
+            window.globalState.view = 'student-take-exam';
+            window.renderApp(); 
+        };
+
+
+        // ** دالة تقديم الامتحان **
+        window.submitExam = async (isAutoSubmit = false) => {
+            if (!db || window.globalState.isSubmitting || !window.globalState.currentExam) return;
+            window.globalState.isSubmitting = true;
+            const submitBtn = document.getElementById('submit-exam-btn');
+            if(submitBtn) submitBtn.disabled = true;
+
+            if (!isAutoSubmit) {
+                const isConfirmed = await window.showConfirmationModal('هل أنت متأكد من تقديم الامتحان؟ لا يمكنك التراجع بعد التقديم.');
+                if (!isConfirmed) {
+                     window.globalState.isSubmitting = false;
+                     if(submitBtn) submitBtn.disabled = false;
+                     return;
+                }
+            }
+
+            window.stopTimer(); 
+            window.showMessage('جارٍ تقديم الإجابات وحساب نتيجة الاختياري...', 'warning');
+
+            const exam = window.globalState.currentExam;
+            const studentId = window.globalState.studentInfo.id;
+            const studentCode = window.globalState.studentInfo.code; 
+            const studentName = window.globalState.studentInfo.name;
+            const quizName = exam.name;
+
+            let mcqScore = 0;
+            const mcqAnswers = [];
+            const essayAnswers = [];
+            
+            const form = document.getElementById('exam-form');
+            if (!form) { 
+                 console.error("Exam form not found for submission.");
+                 window.globalState.isSubmitting = false;
+                 window.renderApp();
+                 return;
+            }
+
+            // 1. تجميع الإجابات وحساب نتيجة الاختياري
+            exam.mcqQuestions.forEach((q, index) => {
+                const selectedOption = form.querySelector(`input[name="mcq-q${index}"]:checked`)?.value || null;
+                mcqAnswers.push(selectedOption);
+
+                if (selectedOption === q.correctAnswer) {
+                    mcqScore += q.score;
+                }
+            });
+
+            // 2. تجميع إجابات المقالي
+            exam.essayQuestions.forEach((q, index) => {
+                const answer = document.getElementById(`essay-ans-${index}`)?.value.trim() || '';
+                essayAnswers.push(answer);
+            });
+
+            // 3. حساب الوقت المستغرق
+            const savedStartTime = sessionStorage.getItem('examStartTime');
+            const timeElapsedMs = savedStartTime ? (Date.now() - parseInt(savedStartTime)) : 0;
+            const timeElapsedSeconds = Math.ceil(timeElapsedMs / 1000);
+
+            // 4. حفظ النتيجة 
+            const resultData = {
+                studentId,
+                studentCode,
+                studentName,
+                quizName,
+                examId: exam.id, 
+                mcqScore, 
+                essayScore: 0, 
+                totalScore: mcqScore, 
+                mcqAnswers,
+                essayAnswers,
+                submissionTime: serverTimestamp(),
+                timeElapsedSeconds,
+                isGraded: false, 
+            };
+
+            try {
+                const docRef = await addDoc(collection(db, PUBLIC_COLLECTION('results')), resultData);
+                window.globalState.studentResult = { id: docRef.id, ...resultData };
+                
+                window.showMessage(`🎉 تم تقديم الامتحان بنجاح. نتيجتك في الاختياري: ${mcqScore} من ${exam.totalMCQScore}.`, 'success');
+                window.globalState.view = 'student-result'; 
+            } catch (e) {
+                console.error("Error submitting exam:", e);
+                window.showMessage('فشل تقديم الامتحان. الرجاء المحاولة مرة أخرى.', 'error');
+            } finally {
+                 window.globalState.isSubmitting = false;
+                 if (submitBtn) { 
+                    submitBtn.disabled = false;
+                 }
+                 window.renderApp();
+            }
+        };
+
+
+        // ********************************************
+        // 7. دالة العرض الرئيسية (Rendering)
+        // ********************************************
+
+        window.renderApp = () => {
+            const appContainer = document.getElementById('app-container');
+            if (!appContainer || !window.globalState.isAuthReady) return;
+
+            let htmlContent = '';
+            const state = window.globalState;
+            const exam = state.currentExam; 
+
+            // ************************************************************
+            // (1) اختيار الدور
+            // ************************************************************
+            if (state.view === 'role-selection') {
+                 htmlContent = `
+                    <div class="max-w-md mx-auto p-8 card text-center">
+                        <h2 class="text-3xl font-extrabold mb-6 text-orange-600">أهلاً بك في نظام الامتحانات</h2>
+                        <p class="mb-6 text-gray-700">الرجاء اختيار دورك للمتابعة:</p>
+                        <div class="space-y-4">
+                            <button onclick="window.selectRole('admin')" class="w-full btn-primary p-3 text-lg">
+                                <i class="fas fa-user-shield"></i> أدمن (Admin)
+                            </button>
+                            <button onclick="window.selectRole('student')" class="w-full btn-secondary p-3 text-lg">
+                                <i class="fas fa-user"></i> طالب (Student)
+                            </button>
+                        </div>
+                    </div>
+                `;
+            } 
+            
+            // ************************************************************
+            // (2) تسجيل دخول الأدمن
+            // ************************************************************
+            else if (state.view === 'admin-login') {
+                 htmlContent = `
+                    <div class="max-w-mdmx-auto p-8 card">
+                        <h2 class="text-3xl font-extrabold mb-6 text-orange-600">تسجيل دخول الأدمن</h2>
+                        <div class="mb-4">
+                            <label for="admin-password" class="block font-medium mb-2 text-gray-700">كلمة المرور:</label>
+                            <input type="password" id="admin-password" placeholder="كلمة مرور الأدمن" class="w-full p-3" onkeypress="if(event.key === 'Enter') adminLogin()" required />
+                        </div>
+                        <button onclick="window.adminLogin()" class="w-full btn-primary p-3">دخول</button>
+                        <button onclick="window.logout()" class="w-full btn-secondary p-2 mt-4">العودة لاختيار الدور</button>
+                    </div>
+                `;
+            }
+            
+            // ************************************************************
+            // (3) لوحة تحكم الأدمن (الرئيسية)
+            // ************************************************************
+            else if (state.userRole === 'admin' && state.view === 'admin-dashboard') {
+                const examActions = (e) => `
+                    <div class="flex space-x-2 space-x-reverse justify-end min-w-[300px]">
+                        <button onclick="window.editExam('${e.id}')" class="bg-blue-500 text-white p-2 rounded hover:bg-blue-600 text-sm">تعديل الكويز</button>
+                        <button onclick="window.toggleExamActivity('${e.id}', ${e.isActive}, '${e.name}')" class="${e.isActive ? 'bg-red-500 hover:bg-red-600' : 'bg-green-500 hover:bg-green-600'} text-white p-2 rounded text-sm">
+                            ${e.isActive ? 'إلغاء تفعيل' : 'تفعيل الكويز'}
+                        </button>
+                        <button onclick="window.deleteExam('${e.id}', '${e.name}')" class="bg-gray-500 text-white p-2 rounded hover:bg-gray-600 text-sm">حذف الكويز</button>
+                    </div>
+                `;
+                
+                const activeExamsList = state.activeExams.map(e => `
+                    <li class="flex justify-between items-center p-3 bg-white shadow-sm rounded-lg border-l-4 border-green-500">
+                        <span class="font-bold text-gray-800">${e.name}</span>
+                        ${examActions(e)}
+                    </li>
+                `).join('');
+
+                const inactiveExamsList = state.allExams.filter(e => e.isActive === false).map(e => `
+                     <li class="flex justify-between items-center p-3 bg-gray-50 shadow-sm rounded-lg border-l-4 border-gray-300">
+                        <span class="text-gray-500">${e.name} (غير نشط)</span>
+                        ${examActions(e)}
+                    </li>
+                `).join('');
+
+                htmlContent = `
+                    <div class="max-w-7xl mx-auto space-y-8">
+                        <h1 class="text-4xl font-extrabold text-center text-orange-700">لوحة تحكم الأدمن 👋</h1>
+                        
+                        <div class="flex space-x-4 space-x-reverse">
+                            <button onclick="window.setAdminView('admin-create-quiz')" class="w-1/2 btn-primary p-3">إنشاء / تعديل الكويز</button>
+                            <button onclick="window.setAdminView('admin-view-results')" class="w-1/2 btn-primary p-3">نتائج الطلاب والتصحيح</button>
+                            </div>
+                        
+                        <div class="card p-6">
+                            <h3 class="text-2xl font-bold mb-4 text-orange-600">حالة الامتحانات النشطة (${state.activeExams.length})</h3>
+                            <ul class="space-y-2">
+                                ${state.activeExams.length > 0 ? activeExamsList : '<p class="text-red-500">لا يوجد امتحانات نشطة حالياً.</p>'}
+                            </ul>
+                             <h3 class="text-xl font-bold mt-6 mb-4 text-gray-600">الامتحانات الأخرى (${state.allExams.length - state.activeExams.length})</h3>
+                             <ul class="space-y-2">
+                                ${inactiveExamsList.length > 0 ? inactiveExamsList : '<p class="text-gray-400">لا يوجد امتحانات غير نشطة.</p>'}
+                            </ul>
+                        </div>
+                        
+                        <button onclick="window.logout()" class="w-full btn-secondary p-3 mt-4">تسجيل خروج الأدمن</button>
+                    </div>
+                `;
+            } 
+            
+            // ************************************************************
+            // (3-أ) إنشاء / تعديل الكويز
+            // ************************************************************
+            else if (state.userRole === 'admin' && state.view === 'admin-create-quiz') {
+                 htmlContent = `
+                    <div class="max-w-4xl mx-auto space-y-6">
+                        <h2 class="text-3xl font-extrabold text-orange-600">إنشاء / تعديل الكويز</h2>
+                         <p class="text-sm text-gray-600">عند حفظ الكويز، سيتم تفعيله تلقائيًا. يمكنك إلغاء تفعيله لاحقًا من لوحة التحكم الرئيسية.</p>
+
+                        <div class="card p-6 space-y-4">
+                             <div class="grid grid-cols-2 gap-4">
+                                <input type="text" id="quiz-name" placeholder="اسم الكويز (مثل: كويز الوحدة الأولى)" class="p-3 text-lg" required />
+                                <input type="number" id="exam-duration" placeholder="مدة الامتحان بالدقائق" class="p-3 text-lg" min="1" required />
+                            </div>
+                            <div class="grid grid-cols-2 gap-4">
+                                <input type="number" id="mcq-count" placeholder="عدد أسئلة الاختيار من متعدد" class="p-3 text-lg" min="0" max="20" required />
+                                <input type="number" id="essay-count" placeholder="عدد الأسئلة المقالية (اختياري)" class="p-3 text-lg" min="0" max="10" value="0" />
+                            </div>
+                            <button onclick="window.generateExamFields()" class="w-full btn-primary p-3">توليد حقول الأسئلة (للبدء أو التعديل)</button>
+                        </div>
+
+                        <div id="mcq-questions-container" class="space-y-4"></div>
+                        <div id="essay-questions-container" class="space-y-4"></div>
+
+                        <button id="exam-save-btn" onclick="window.saveExam()" class="w-full btn-primary p-3 text-xl hidden">حفظ وتفعيل الكويز</button>
+
+                        <button onclick="window.setAdminView('admin-dashboard')" class="w-full btn-secondary p-3 mt-4">العودة للوحة التحكم</button>
+                    </div>
+                `;
+            }
+            
+            // ************************************************************
+            // (3-ج) نتائج الطلاب وتصحيح المقالي
+            // ************************************************************
+            else if (state.userRole === 'admin' && state.view === 'admin-view-results') {
+                
+                // 🔥 التعديل المطلوب: تصفية النتائج
+                const filteredResults = state.selectedQuizForResults === 'all'
+                    ? state.allResults
+                    : state.allResults.filter(r => r.examId === state.selectedQuizForResults);
+                
+                // 🔥 التعديل المطلوب: بناء خيارات الكويزات
+                const quizOptions = state.allExams.map(e => `
+                    <option value="${e.id}" ${e.id === state.selectedQuizForResults ? 'selected' : ''}>${e.name}</option>
+                `).join('');
+
+                 const resultsListHtml = filteredResults.map(r => {
+                    const isGraded = r.isGraded || false;
+                    const examData = state.allExams.find(e => e.id === r.examId);
+                    
+                    const gradeBtn = isGraded 
+                        ? `<button onclick="window.openGradeModal(${JSON.stringify(r).split('"').join("&#34;")})" class="bg-green-500 text-white p-1 rounded hover:bg-green-600 text-sm">مصحح (تعديل)</button>`
+                        : `<button onclick="window.openGradeModal(${JSON.stringify(r).split('"').join("&#34;")})" class="bg-orange-500 text-white p-1 rounded hover:bg-orange-600 text-sm">تصحيح مقالي</button>`;
+                        
+                    const student = state.allStudents.find(s => s.id === r.studentId) || { name: 'طالب (محذوف)', code: 'N/A' };
+                    
+                    return `
+                        <tr class="hover:bg-yellow-50 ${!isGraded ? 'bg-red-50/50' : ''}">
+                            <td>${r.studentName}</td>
+                            <td dir="ltr">${student.code}</td>
+                            <td>${r.quizName}</td>
+                            <td>${r.mcqScore} / ${examData?.totalMCQScore || 'N/A'}</td>
+                            <td>${r.essayScore || 0} / ${examData?.totalEssayScore || 'N/A'}</td>
+                            <td class="font-bold text-lg text-green-700">${r.totalScore || r.mcqScore} / ${examData?.totalScore || 'N/A'}</td>
+                            <td>${gradeBtn}</td>
+                            <td><button onclick="window.deleteResult('${r.id}', '${r.studentName}')" class="text-red-500 hover:text-red-700 mx-1 text-sm">حذف النتيجة</button></td>
+                        </tr>
+                    `;
+                }).join('');
+                
+                htmlContent = `
+                    <div class="max-w-7xl mx-auto space-y-6">
+                        <h2 class="text-3xl font-extrabold text-orange-600">نتائج الطلاب وتصحيح المقالي</h2>
+                        <p class="text-gray-600">النتائج غير المكتملة (بانتظار تصحيح المقالي) مظللة باللون الأحمر الفاتح.</p>
+
+                        <div class="card p-6">
+                            <h3 class="text-xl font-bold mb-4 text-gray-700">تصفية حسب الكويز:</h3>
+                            
+                            <select onchange="window.setSelectedQuizForResults(this.value)" class="w-full p-3 mb-6 border rounded-lg text-lg focus:ring-orange-400 focus:border-orange-400">
+                                <option value="all">عرض كل الكويزات (${state.allResults.length} نتيجة)</option>
+                                ${quizOptions}
+                            </select>
+                            <h3 class="text-xl font-bold mb-4 text-gray-700">النتائج المعروضة (${filteredResults.length})</h3>
+                             <div class="overflow-x-auto">
+                                <table class="w-full results-table">
+                                    <thead>
+                                        <tr>
+                                            <th>اسم الطالب</th>
+                                            <th>كود الطالب</th>
+                                            <th>اسم الكويز</th>
+                                            <th>درجة الاختياري</th>
+                                            <th>درجة المقالي (يضافها الأدمن)</th>
+                                            <th>النتيجة الكلية</th>
+                                            <th>التصحيح</th>
+                                            <th>الإجراء</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${resultsListHtml.length ? resultsListHtml : `<tr><td colspan="8" class="text-center text-gray-500">لا توجد نتائج مقدمة للكويز المختار حتى الآن.</td></tr>`}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        
+                        <button onclick="window.setAdminView('admin-dashboard')" class="w-full btn-secondary p-3 mt-4">العودة للوحة التحكم</button>
+                    </div>
+                `;
+            }
+            
+            // ************************************************************
+            // (4) تسجيل دخول الطالب 
+            // ************************************************************
+            else if (state.view === 'student-login-by-name') {
+                 htmlContent = `
+                    <div class="max-w-md mx-auto p-8 card">
+                        <h2 class="text-3xl font-extrabold mb-6 text-orange-600">تسجيل دخول الطالب</h2>
+                        <div class="mb-4">
+                            <label for="student-name" class="block font-medium mb-2 text-gray-700">اسم الطالب:</label>
+                            <input type="text" id="student-name" placeholder="أدخل اسمك بالكامل" class="w-full p-3" onkeypress="if(event.key === 'Enter') studentLoginByName()" required />
+                        </div>
+                        <p class="text-sm text-gray-500 mb-4">سيتم إنشاء حساب لك تلقائياً إذا لم تكن مسجلاً.</p>
+                        <button onclick="window.studentLoginByName()" class="w-full btn-primary p-3">دخول</button>
+                        <button onclick="window.logout()" class="w-full btn-secondary p-2 mt-4">العودة لاختيار الدور</button>
+                    </div>
+                `;
+            }
+
+            // ************************************************************
+            // (5) 🔥 قائمة الامتحانات النشطة للطالب (جديد) 🔥
+            // ************************************************************
+            else if (state.userRole === 'student' && state.view === 'student-exam-list') {
+                 const examCards = state.activeExams.map(exam => `
+                    <div class="card p-5 mb-4 border-l-8 border-orange-500 shadow-lg">
+                        <h3 class="text-2xl font-bold text-orange-600 mb-2">${exam.name}</h3>
+                        <p class="text-gray-700 mb-3">مدة الامتحان: ${exam.durationMinutes} دقيقة. إجمالي الدرجات: ${exam.totalScore}</p>
+                        <p class="text-sm text-gray-500">تم تفعيله في: ${new Date(exam.createdAt?.toMillis()).toLocaleDateString()}</p>
+                        <button onclick="window.selectExamAndCheckResult('${exam.id}')" class="w-full btn-primary p-3 mt-4 text-lg">
+                            الدخول إلى هذا الامتحان
+                        </button>
+                    </div>
+                 `).join('');
+
+                htmlContent = `
+                    <div class="max-w-2xl mx-auto p-8 text-center">
+                        <h2 class="text-3xl font-extrabold mb-6 text-orange-600">أهلاً بك يا ${state.studentInfo.name} 👋</h2>
+                        <p class="text-xl font-bold mb-6 text-gray-700">الرجاء اختيار الامتحان الذي ترغب في تقديمه:</p>
+                        
+                        ${state.activeExams.length > 0 
+                            ? `<div class="space-y-4 text-right">${examCards}</div>`
+                            : `<div class="p-6 bg-yellow-50 border-l-4 border-yellow-500 rounded-lg shadow-inner">
+                                <p class="text-xl font-bold mb-4 text-yellow-700">لا يوجد امتحانات نشطة حالياً.</p>
+                                <p class="text-gray-600">الرجاء التواصل مع الأدمن لنشر الامتحان.</p>
+                            </div>`
+                        }
+                        
+                        <button onclick="window.logout()" class="w-full btn-secondary p-3 mt-6">تسجيل خروج</button>
+                    </div>
+                `;
+            }
+
+
+            // ************************************************************
+            // (6) صفحة الامتحان للطالب (Take Exam)
+            // ************************************************************
+            else if (state.userRole === 'student' && state.view === 'student-take-exam' && exam) {
+                if (exam.durationMinutes) {
+                    setTimeout(() => {
+                        window.startExamTimer(exam.durationMinutes, exam.id);
+                    }, 50); 
+                }
+                
+                const mcqQuestionsHtml = exam.mcqQuestions.map((q, qIndex) => {
+                    const savedAnswer = null; 
+
+                    return `
+                        <div class="p-4 mb-4 bg-white border-b border-orange-300 rounded-lg shadow-sm">
+                            <p class="font-bold mb-3 text-lg text-orange-600">السؤال الاختياري رقم ${qIndex + 1} (1 درجة): ${q.text}</p>
+                            <div class="space-y-2">
+                                ${Object.keys(q.options).map(optKey => `
+                                    <label class="flex items-center space-x-2 space-x-reverse cursor-pointer p-2 border rounded hover:bg-yellow-50 transition duration-150">
+                                        <input type="radio" name="mcq-q${qIndex}" value="${optKey}" class="form-radio text-orange-500 h-5 w-5" ${savedAnswer === optKey ? 'checked' : ''} />
+                                        <span>${q.options[optKey]}</span> </label>
+                                `).join('')}
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                const essayQuestionsHtml = exam.essayQuestions.map((q, qIndex) => `
+                    <div class="p-4 mb-4 bg-white border-b border-blue-300 rounded-lg shadow-sm">
+                        <p class="font-bold mb-3 text-lg text-blue-600">السؤال المقالي رقم ${qIndex + 1} (${q.score} درجات): ${q.text}</p>
+                        <label class="block font-medium mb-1 text-gray-600">إجابتك:</label>
+                        <textarea id="essay-ans-${qIndex}" rows="5" placeholder="اكتب إجابتك هنا..." class="w-full p-3 border rounded focus:ring-blue-400 focus:border-blue-400"></textarea>
+                    </div>
+                `).join('');
+                
+
+                htmlContent = `
+                    <div class="max-w-4xl mx-auto space-y-6">
+                        <div class="sticky top-0 z-10 p-4 card flex justify-between items-center bg-orange-500 text-white shadow-2xl">
+                            <h2 class="text-2xl font-extrabold">كويز: ${exam.name}</h2>
+                            <div class="text-center">
+                                <p class="text-sm font-bold">الوقت المتبقي:</p>
+                                <div id="exam-timer" class="text-5xl font-extrabold bg-white p-2 rounded-lg shadow-md min-w-[150px] transition-colors duration-300">
+                                    --:--
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <h3 class="text-xl font-bold text-gray-700">الأسئلة الاختيارية (${exam.mcqQuestions.length})</h3>
+                        <form id="exam-form" class="space-y-4">
+                            ${mcqQuestionsHtml}
+                            
+                            ${exam.essayQuestions.length > 0 ? `
+                                <h3 class="text-xl font-bold text-gray-700 mt-6">الأسئلة المقالية (${exam.essayQuestions.length})</h3>
+                                <div class="space-y-4">
+                                    ${essayQuestionsHtml}
+                                </div>
+                            ` : ''}
+
+                            <button type="button" id="submit-exam-btn" onclick="window.submitExam()" class="w-full btn-primary p-4 text-xl mt-6 disabled:opacity-50">
+                                تقديم الإجابات و إنهاء الامتحان (Submit)
+                            </button>
+                        </form>
+                        
+                        <button onclick="window.logout()" class="w-full btn-secondary p-3 mt-4">تسجيل خروج</button>
+                    </div>
+                `;
+            } 
+            
+            // ************************************************************
+            // (7) صفحة نتائج الطالب النهائية
+            // ************************************************************
+            else if (state.userRole === 'student' && state.view === 'student-result' && state.studentResult) {
+                 const result = state.studentResult;
+                const examData = state.allExams.find(e => e.id === result.examId); 
+                
+                if (!examData) {
+                    htmlContent = `<div class="max-w-2xl mx-auto p-8 card text-center"><h2 class="text-3xl font-extrabold mb-4 text-orange-600">صفحة النتائج</h2><p class="text-xl text-red-500">عذراً، لم يتم العثور على بيانات الامتحان الأصلية لنتيجة الطالب.</p><button onclick="window.selectRole('student')" class="w-full btn-secondary p-3 mt-4">العودة لقائمة الامتحانات</button></div>`;
+                     return appContainer.innerHTML = htmlContent;
+                }
+                
+                const isGraded = result.isGraded || false;
+                const finalScore = result.totalScore || result.mcqScore;
+                const maxScore = examData.totalScore;
+                
+                let resultMessage = '';
+                let resultClass = '';
+                
+                if (isGraded) {
+                    resultMessage = `🥳 النتيجة النهائية: ${finalScore} / ${maxScore}`;
+                    resultClass = 'bg-green-100 text-green-700 border-green-500';
+                } else {
+                    resultMessage = `💡 تم تقديم الامتحان بنجاح. نتيجتك في الاختياري: ${result.mcqScore} / ${examData.totalMCQScore}. بانتظار تصحيح المقالي من الأدمن.`;
+                    resultClass = 'bg-yellow-100 text-yellow-700 border-yellow-500';
+                }
+
+                htmlContent = `
+                    <div class="max-w-2xl mx-auto space-y-6">
+                        <div class="p-6 card text-center">
+                            <h2 class="text-3xl font-extrabold mb-4 text-orange-600">صفحة النتائج</h2>
+                            <p class="text-xl font-bold text-gray-700 mb-6">الطالب: ${result.studentName} </p>
+                            <p class="text-xl font-bold text-gray-700 mb-6">الكويز: ${result.quizName}</p>
+
+                            <div class="p-4 mb-6 border-l-4 rounded-lg shadow-md ${resultClass}">
+                                <p class="text-xl font-bold">${resultMessage}</p>
+                            </div>
+
+                            <div class="grid grid-cols-3 gap-4 text-center">
+                                <div class="p-3 bg-yellow-50 rounded-lg shadow-sm border-b-2 border-orange-400">
+                                    <p class="text-sm text-gray-500">نتيجة الاختياري</p>
+                                    <p class="text-2xl font-bold text-orange-600">${result.mcqScore} / ${examData.totalMCQScore}</p>
+                                </div>
+                                <div class="p-3 bg-blue-50 rounded-lg shadow-sm border-b-2 border-blue-400">
+                                    <p class="text-sm text-gray-500">درجة المقالي</p>
+                                    <p class="text-2xl font-bold text-blue-600">${result.essayScore || 0} / ${examData.totalEssayScore}</p>
+                                </div>
+                                <div class="p-3 bg-green-50 rounded-lg shadow-sm border-b-2 border-green-400">
+                                    <p class="text-sm text-gray-500">النتيجة الكلية</p>
+                                    <p class="text-2xl font-bold text-green-700">${finalScore} / ${maxScore}</p>
+                                </div>
+                            </div>
+                            
+                            <p class="text-sm text-gray-500 mt-4">الوقت المستغرق: ${window.formatTimeSpent(result.timeElapsedSeconds)}</p>
+                        </div>
+                        
+                        <button onclick="window.logout()" class="w-full btn-secondary p-3 mt-4">العودة لقائمة الامتحانات</button>
+                    </div>
+                `;
+            }
+            
+            // ************************************************************
+            // (8) صفحة معلومات الامتحان للطالب (قبل البدء)
+            // ************************************************************
+            else if (state.userRole === 'student' && state.view === 'student-exam' && exam && !state.studentResult) {
+                 htmlContent = `
+                    <div class="max-w-2xl mx-auto p-8 card text-center">
+                        <h2 class="text-3xl font-extrabold mb-6 text-orange-600">معلومات الامتحان</h2>
+                        <div class="p-6 bg-green-50 border-l-4 border-green-500 rounded-lg shadow-inner">
+                           <p class="text-xl font-bold mb-4 text-green-700">اسم الكويز: ${exam.name}</p>
+                           <p class="text-lg mb-4 text-gray-700">مدة الامتحان: ${exam.durationMinutes} دقيقة. إجمالي الدرجات: ${exam.totalScore}</p>
+                           <p class="text-gray-600">الامتحان متاح الآن. سيتم احتساب الوقت فور الضغط على زر البدء. تذكر أن لديك محاولة واحدة.</p>
+                        </div>
+                        <button onclick="window.startExam('${exam.id}')" class="w-full btn-primary p-3 mt-6 text-xl">بدء الامتحان الآن</button>
+                        <button onclick="window.selectRole('student')" class="w-full btn-secondary p-3 mt-4">العودة لقائمة الامتحانات</button>
+                    </div>
+                `;
+            }
+
+
+            // ************************************************************
+            // (9) إظهار المحتوى النهائي
+            // ************************************************************
+            appContainer.innerHTML = htmlContent;
+        };
+
+
+        // ********************************************
+        // 8. تهيئة التطبيق
+        // ********************************************
+        
+        if (document.readyState !== 'loading') {
+            window.renderApp();
+        } else {
+            document.addEventListener('DOMContentLoaded', window.renderApp);
+        }
+
+    </script>
+</head>
+<body class="p-4 md:p-8">
+    <div id="message-container" class="fixed top-5 left-1/2 transform -translate-x-1/2 z-50 w-full max-w-lg">
+        </div>
+    
+    <div id="app-container" class="mt-10">
+        <p class="text-center text-gray-500">جاري تحميل النظام...</p>
+    </div>
+
+    <div id="confirmation-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+        <div class="bg-white p-6 rounded-lg shadow-xl max-w-sm mx-auto text-center">
+            <h3 class="text-xl font-bold mb-4 text-red-600">تأكيد الإجراء</h3>
+            <p id="confirmation-message" class="mb-6"></p>
+            <div class="flex justify-center space-x-4 space-x-reverse">
+                <button onclick="window.confirmAction(true)" class="bg-red-500 text-white p-2 rounded hover:bg-red-600">تأكيد</button>
+                <button onclick="window.confirmAction(false)" class="bg-gray-300 text-gray-800 p-2 rounded hover:bg-gray-400">إلغاء</button>
+            </div>
+        </div>
+    </div>
+    
+    <div id="grade-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
+        <div class="bg-white p-6 rounded-lg shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            <h3 class="text-2xl font-bold mb-4 text-green-700">تصحيح الأسئلة المقالية</h3>
+            <input type="hidden" id="grade-result-id">
+            <p class="mb-2 text-lg font-bold text-gray-700">الطالب: <span id="grade-student-name" class="text-orange-600"></span></p>
+            <p class="mb-4 text-md text-gray-600">نتيجة الاختياري: <span id="grade-mcq-score" class="font-bold"></span>، إجمالي المقالي: <span id="grade-total-essay-score" class="font-bold"></span> درجة.</p>
+            
+            <div id="essay-answers-container" class="space-y-4 border p-4 rounded-lg bg-gray-50">
+                </div>
+            
+            <div class="flex justify-end space-x-4 space-x-reverse mt-6">
+                <button onclick="window.saveEssayGrade()" class="btn-primary p-3 text-lg">حفظ درجة المقالي ونشر النتيجة</button>
+                <button onclick="window.closeGradeModal()" class="bg-gray-300 text-gray-800 p-3 rounded hover:bg-gray-400">إغلاق</button>
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>
